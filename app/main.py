@@ -1,0 +1,198 @@
+from datetime import date, datetime, timezone
+from pathlib import Path
+import sqlite3
+from typing import Literal, Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, field_validator
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DB_PATH = BASE_DIR / "tasks.db"
+SCHEMA_PATH = BASE_DIR / "schema.sql"
+STATIC_DIR = BASE_DIR / "static"
+
+ALLOWED_PRIORITIES = ("Низкий", "Средний", "Высокий")
+ALLOWED_STATUSES = ("Новая", "В работе", "Выполнена")
+
+app = FastAPI(title="Менеджер задач API")
+
+
+def get_connection() -> sqlite3.Connection:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+    with get_connection() as conn:
+        conn.executescript(schema_sql)
+        conn.commit()
+
+
+def validate_due_date(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("Укажите срок выполнения задачи")
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError("Некорректная дата. Используйте формат ГГГГ-ММ-ДД") from exc
+    if parsed.year < 1900 or parsed.year > 2100:
+        raise ValueError("Год срока выполнения должен быть в диапазоне от 1900 до 2100")
+    return parsed.isoformat()
+
+
+class TaskCreate(BaseModel):
+    title: str
+    description: str = ""
+    due_date: str
+    priority: Literal["Низкий", "Средний", "Высокий"] = "Средний"
+    status: Literal["Новая", "В работе", "Выполнена"] = "Новая"
+
+    @field_validator("title")
+    @classmethod
+    def check_title(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Название задачи не может быть пустым")
+        if len(cleaned) > 120:
+            raise ValueError("Название задачи не должно превышать 120 символов")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def check_description(cls, v: str) -> str:
+        cleaned = v.strip()
+        if len(cleaned) > 1000:
+            raise ValueError("Описание не должно превышать 1000 символов")
+        return cleaned
+
+    @field_validator("due_date")
+    @classmethod
+    def check_due_date(cls, v: str) -> str:
+        return validate_due_date(v)
+
+
+class TaskUpdate(TaskCreate):
+    pass
+
+
+class TaskOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    due_date: str
+    priority: str
+    status: str
+    created_at: str
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    init_db()
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/tasks", response_model=list[TaskOut])
+def list_tasks(
+    status: Optional[str] = Query(default=None),
+    priority: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+) -> list[TaskOut]:
+    clauses: list[str] = []
+    params: list[str] = []
+
+    if status and status != "Все":
+        if status not in ALLOWED_STATUSES:
+            raise HTTPException(status_code=400, detail="Недопустимый статус для фильтрации")
+        clauses.append("status = ?")
+        params.append(status)
+
+    if priority and priority != "Все":
+        if priority not in ALLOWED_PRIORITIES:
+            raise HTTPException(status_code=400, detail="Недопустимый приоритет для фильтрации")
+        clauses.append("priority = ?")
+        params.append(priority)
+
+    if q and q.strip():
+        clauses.append("LOWER(title) LIKE ?")
+        params.append(f"%{q.strip().lower()}%")
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"SELECT * FROM tasks {where_sql} ORDER BY due_date ASC, id DESC"
+
+    with get_connection() as conn:
+        rows = conn.execute(sql, params).fetchall()
+    return [TaskOut(**dict(row)) for row in rows]
+
+
+@app.post("/api/tasks", response_model=TaskOut, status_code=201)
+def create_task(payload: TaskCreate) -> TaskOut:
+    created_at = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO tasks (title, description, due_date, priority, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payload.title,
+                payload.description,
+                payload.due_date,
+                payload.priority,
+                payload.status,
+                created_at,
+            ),
+        )
+        conn.commit()
+        task_id = cursor.lastrowid
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return TaskOut(**dict(row))
+
+
+@app.put("/api/tasks/{task_id}", response_model=TaskOut)
+def update_task(task_id: int, payload: TaskUpdate) -> TaskOut:
+    with get_connection() as conn:
+        existing = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+
+        conn.execute(
+            """
+            UPDATE tasks
+            SET title = ?, description = ?, due_date = ?, priority = ?, status = ?
+            WHERE id = ?
+            """,
+            (
+                payload.title,
+                payload.description,
+                payload.due_date,
+                payload.priority,
+                payload.status,
+                task_id,
+            ),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+    return TaskOut(**dict(row))
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_task(task_id: int) -> dict[str, str]:
+    with get_connection() as conn:
+        cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Задача не найдена")
+    return {"message": "Задача удалена"}
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
