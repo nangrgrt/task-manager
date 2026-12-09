@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Менеджер задач</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>Менеджер задач</h1>
+      <p class="subtitle">Создание, редактирование, поиск и Kanban-доска</p>
+    </header>
+
+    <section class="card">
+      <h2 id="form-title">Новая задача</h2>
+      <form id="task-form" novalidate>
+        <input type="hidden" id="task-id" />
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="title">Название *</label>
+            <input type="text" id="title" name="title" placeholder="Например: Подготовить отчёт" />
+            <small class="error-text" id="err-title"></small>
+          </div>
+
+          <div class="field">
+            <label for="due-date">Срок выполнения *</label>
+            <input type="date" id="due-date" name="due_date" />
+            <small class="error-text" id="err-due-date"></small>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="priority">Приоритет *</label>
+            <select id="priority" name="priority">
+              <option value="Низкий">Низкий</option>
+              <option value="Средний" selected>Средний</option>
+              <option value="Высокий">Высокий</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="status">Статус *</label>
+            <select id="status" name="status">
+              <option value="Новая" selected>Новая</option>
+              <option value="В работе">В работе</option>
+              <option value="Выполнена">Выполнена</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="description">Описание</label>
+          <textarea id="description" name="description" rows="3" placeholder="Детали задачи..."></textarea>
+          <small class="error-text" id="err-description"></small>
+        </div>
+
+        <div id="form-global-error" class="alert-error hidden"></div>
+
+        <div class="actions">
+          <button type="submit" class="btn btn-primary" id="submit-btn">Сохранить задачу</button>
+          <button type="button" class="btn btn-secondary hidden" id="cancel-edit-btn">Отменить редактирование</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="section-header">
+        <h2>Задачи</h2>
+        <div class="view-switch" role="group" aria-label="Режим отображения">
+          <button type="button" class="btn-switch active" id="view-kanban-btn">Kanban-доска</button>
+          <button type="button" class="btn-switch" id="view-list-btn">Список</button>
+        </div>
+      </div>
+
+      <div class="filters">
+        <div class="field">
+          <label for="search-input">Поиск по названию</label>
+          <input type="text" id="search-input" placeholder="Введите слово из названия..." />
+        </div>
+
+        <div class="field">
+          <label for="filter-status">Статус</label>
+          <select id="filter-status">
+            <option value="Все">Все</option>
+            <option value="Новая">Новая</option>
+            <option value="В работе">В работе</option>
+            <option value="Выполнена">Выполнена</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="filter-priority">Приоритет</label>
+          <select id="filter-priority">
+            <option value="Все">Все</option>
+            <option value="Низкий">Низкий</option>
+            <option value="Средний">Средний</option>
+            <option value="Высокий">Высокий</option>
+          </select>
+        </div>
+      </div>
+
+      <p class="drag-hint" id="drag-hint">Перетаскивайте карточки между колонками, чтобы изменить статус задачи.</p>
+
+      <!-- Режим Kanban-доски -->
+      <div id="kanban-board" class="kanban-board">
+        <div class="kanban-column" data-status="Новая">
+          <div class="kanban-column-header">
+            <span>Новая</span>
+            <span class="column-count" id="count-Новая">0</span>
+          </div>
+          <div class="kanban-cards" id="col-Новая"></div>
+        </div>
+
+        <div class="kanban-column" data-status="В работе">
+          <div class="kanban-column-header">
+            <span>В работе</span>
+            <span class="column-count" id="count-В работе">0</span>
+          </div>
+          <div class="kanban-cards" id="col-В работе"></div>
+        </div>
+
+        <div class="kanban-column" data-status="Выполнена">
+          <div class="kanban-column-header">
+            <span>Выполнена</span>
+            <span class="column-count" id="count-Выполнена">0</span>
+          </div>
+          <div class="kanban-cards" id="col-Выполнена"></div>
+        </div>
+      </div>
+
+      <!-- Режим обычного списка -->
+      <div id="tasks-list" class="tasks-list hidden"></div>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
