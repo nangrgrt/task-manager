@@ -206,7 +206,6 @@ body {
   color: #666666;
 }
 
-/* Kanban-доска */
 .kanban-board {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -261,7 +260,6 @@ body {
   min-height: 240px;
 }
 
-/* Карточки и список */
 .tasks-list {
   display: flex;
   flex-direction: column;

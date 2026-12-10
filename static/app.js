@@ -298,6 +298,28 @@ async function fetchTasks() {
   renderList(currentTasks);
 }
 
+async function askPasswordUntilValid() {
+  while (true) {
+    const entered = window.prompt("Введите пароль для входа в менеджер задач:");
+    if (entered === null) {
+      window.alert("Для работы с приложением необходимо ввести пароль.");
+      continue;
+    }
+
+    const res = await fetch("/api/auth/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: entered }),
+    });
+
+    if (res.ok) {
+      return;
+    }
+
+    window.alert("Неверный пароль, попробуйте ещё раз.");
+  }
+}
+
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!validateClientForm()) {
@@ -361,4 +383,4 @@ filterStatus.addEventListener("change", fetchTasks);
 filterPriority.addEventListener("change", fetchTasks);
 
 setupKanbanDropZones();
-fetchTasks();
+askPasswordUntilValid().then(fetchTasks);

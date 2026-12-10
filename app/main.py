@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import os
 from pathlib import Path
 import sqlite3
 from typing import Literal, Optional
@@ -12,11 +13,33 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "tasks.db"
 SCHEMA_PATH = BASE_DIR / "schema.sql"
 STATIC_DIR = BASE_DIR / "static"
+ENV_PATH = BASE_DIR / ".env"
 
 ALLOWED_PRIORITIES = ("Низкий", "Средний", "Высокий")
 ALLOWED_STATUSES = ("Новая", "В работе", "Выполнена")
 
 app = FastAPI(title="Менеджер задач API")
+
+
+def load_app_password() -> str:
+    if ENV_PATH.exists():
+        for raw_line in ENV_PATH.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            if key.strip() == "APP_PASSWORD":
+                cleaned = val.strip().strip('"').strip("'")
+                if cleaned:
+                    return cleaned
+    return os.environ.get("APP_PASSWORD", "1234")
+
+
+APP_PASSWORD = load_app_password()
+
+
+class PasswordCheck(BaseModel):
+    password: str
 
 
 def get_connection() -> sqlite3.Connection:
@@ -94,6 +117,13 @@ class TaskOut(BaseModel):
 def on_startup() -> None:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     init_db()
+
+
+@app.post("/api/auth/verify")
+def verify_password(payload: PasswordCheck) -> dict[str, bool]:
+    if payload.password != APP_PASSWORD:
+        raise HTTPException(status_code=401, detail="Неверный пароль")
+    return {"ok": True}
 
 
 @app.get("/")
