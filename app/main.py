@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 import os
 from pathlib import Path
@@ -18,8 +19,6 @@ ENV_PATH = BASE_DIR / ".env"
 ALLOWED_PRIORITIES = ("Низкий", "Средний", "Высокий")
 ALLOWED_STATUSES = ("Новая", "В работе", "Выполнена")
 
-app = FastAPI(title="Менеджер задач API")
-
 
 def load_app_password() -> str:
     if ENV_PATH.exists():
@@ -32,7 +31,10 @@ def load_app_password() -> str:
                 cleaned = val.strip().strip('"').strip("'")
                 if cleaned:
                     return cleaned
-    return os.environ.get("APP_PASSWORD", "1234")
+    env_val = os.environ.get("APP_PASSWORD", "").strip()
+    if env_val:
+        return env_val
+    raise RuntimeError("Не задан APP_PASSWORD в файле .env")
 
 
 APP_PASSWORD = load_app_password()
@@ -53,6 +55,16 @@ def init_db() -> None:
     with get_connection() as conn:
         conn.executescript(schema_sql)
         conn.commit()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)
+    init_db()
+    yield
+
+
+app = FastAPI(title="Менеджер задач API", lifespan=lifespan)
 
 
 def validate_due_date(value: str) -> str:
@@ -113,12 +125,6 @@ class TaskOut(BaseModel):
     created_at: str
 
 
-@app.on_event("startup")
-def on_startup() -> None:
-    STATIC_DIR.mkdir(parents=True, exist_ok=True)
-    init_db()
-
-
 @app.post("/api/auth/verify")
 def verify_password(payload: PasswordCheck) -> dict[str, bool]:
     if payload.password != APP_PASSWORD:
@@ -131,37 +137,55 @@ def serve_index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+def build_tasks_query(
+    status: Optional[str],
+    priority: Optional[str],
+    q: Optional[str],
+) -> tuple[str, list[str], Optional[str]]:
+    filters_map: dict[str, str] = {}
+
+    if status and status != "Все":
+        if status not in ALLOWED_STATUSES:
+            raise HTTPException(status_code=400, detail="Недопустимый статус для фильтрации")
+        filters_map["status = ?"] = status
+
+    if priority and priority != "Все":
+        if priority not in ALLOWED_PRIORITIES:
+            raise HTTPException(status_code=400, detail="Недопустимый приоритет для фильтрации")
+        filters_map["priority = ?"] = priority
+
+    query_parts = ["SELECT id, title, description, due_date, priority, status, created_at FROM tasks"]
+    params: list[str] = []
+
+    if filters_map:
+        query_parts.append("WHERE " + " AND ".join(filters_map.keys()))
+        params.extend(filters_map.values())
+
+    query_parts.append("ORDER BY due_date ASC, id DESC")
+    sql_query = " ".join(query_parts)
+
+    search_term = q.strip().casefold() if q and q.strip() else None
+    return sql_query, params, search_term
+
+
 @app.get("/api/tasks", response_model=list[TaskOut])
 def list_tasks(
     status: Optional[str] = Query(default=None),
     priority: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
 ) -> list[TaskOut]:
-    clauses: list[str] = []
-    params: list[str] = []
-
-    if status and status != "Все":
-        if status not in ALLOWED_STATUSES:
-            raise HTTPException(status_code=400, detail="Недопустимый статус для фильтрации")
-        clauses.append("status = ?")
-        params.append(status)
-
-    if priority and priority != "Все":
-        if priority not in ALLOWED_PRIORITIES:
-            raise HTTPException(status_code=400, detail="Недопустимый приоритет для фильтрации")
-        clauses.append("priority = ?")
-        params.append(priority)
-
-    if q and q.strip():
-        clauses.append("LOWER(title) LIKE ?")
-        params.append(f"%{q.strip().lower()}%")
-
-    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    sql = f"SELECT * FROM tasks {where_sql} ORDER BY due_date ASC, id DESC"
+    sql_query, params, search_term = build_tasks_query(status, priority, q)
 
     with get_connection() as conn:
-        rows = conn.execute(sql, params).fetchall()
-    return [TaskOut(**dict(row)) for row in rows]
+        rows = conn.execute(sql_query, params).fetchall()
+
+    result: list[TaskOut] = []
+    for row in rows:
+        item = TaskOut(**dict(row))
+        if search_term and search_term not in item.title.casefold():
+            continue
+        result.append(item)
+    return result
 
 
 @app.post("/api/tasks", response_model=TaskOut, status_code=201)
